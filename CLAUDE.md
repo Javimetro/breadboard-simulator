@@ -2,6 +2,8 @@
 
 An interactive breadboard simulator game for an adult beginner, in simple English (B1). 12 guided levels plus a sandbox. The deliverable is ONE self-contained file, `breadboard-lab.html` (no external files, no CDNs), built from `src/`. General rules for all projects: ~/projects/CLAUDE.md.
 
+This repo also holds a **second, independent deliverable**: `simulador.html` (branch `simulador`) — see the section at the end. It shares nothing with `src/`; do not refactor one into the other.
+
 ## Build, test, publish
 
 - `node scripts/build.mjs` builds `breadboard-lab.html` from `src/` (order is set in the script). Commit the built file with the source.
@@ -22,3 +24,24 @@ An interactive breadboard simulator game for an adult beginner, in simple Englis
 
 - All player-facing text: simple English, short sentences, every technical term either explained in place or wrapped as `{{term}}` (tappable glossary entry in `levels.js`).
 - Each level needs a working `solve(A)`; `scripts/e2e.sh` must stay green.
+
+## `simulador.html` — sandbox de protoboard en español (rama `simulador`)
+
+Un **segundo deliverable independiente**: un único HTML sin dependencias ni build, en español sencillo, para
+probar el "prototipo 0" (mando IR con HUZZAH32) antes de montarlo. No usa `src/` ni `scripts/build.mjs`.
+
+- **Estructura interna**: un solo `<script>` partido en dos por los marcadores `//CORE-START` / `//CORE-END`.
+  El CORE no toca el DOM (datos de piezas, protoboard de 830 puntos, union-find, solver MNA, simulación,
+  `proto0()`) y se expone en `globalThis.SIMCORE`, así que se puede probar con node sin navegador.
+  Debajo va toda la interfaz, expuesta en `globalThis.SIMUI`.
+- **Piezas** (añadir nuevas solo en el objeto `PARTS`): HUZZAH32, resistencias 0,25 W, LED IR TSAL6200,
+  2N2222/PN2222, receptor TSOP4838 y cables.
+- **Simulación**: análisis nodal modificado con modelos lineales por tramos (LED = Vf + Rs; transistor en
+  corte / activo / saturación; GPIO = fuente de 3,3 V con 30 Ω) e iteración hasta converger. Al terminar
+  siempre se vuelve a resolver con los estados finales para que medidas y estados cuadren.
+- **Pruebas**: `scripts/e2e-simulador.sh` (Chromium headless, imagen `sim-shots` de
+  `scripts/sim-shots.Dockerfile`) prueba a 390x844 y 1440x900: veredicto del prototipo 0, arrastre real con
+  ratón y con dedo, cables, multímetro, zoom con pinza, guardar/cargar, botones de 40 px y cero errores de
+  consola. Los valores del prototipo 0 están comprobados a mano (LED 50,7 mA; Ib 2,5 mA; Vf 1,35 V).
+- **Publicar**: `scripts/deploy-simulador.sh` → https://javimetro.github.io/simulador/
+- Todo el texto de la interfaz va en español sencillo, con los avisos explicando la causa.
