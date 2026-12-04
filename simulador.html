@@ -1,0 +1,345 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,user-scalable=no">
+<title>Simulador de protoboard</title>
+<style>
+:root{--bg:#12161b;--panel:#1b2027;--panel2:#232a33;--line:#323b47;--text:#eef2f6;--mut:#9aa6b2;--amber:#ffb627;--cyan:#3cc8f5;--good:#3ddc84;--bad:#ff5f57;--mat:#1d2b27}
+*{box-sizing:border-box}
+html,body{margin:0;height:100%;background:var(--bg);color:var(--text);font:15px/1.4 system-ui,sans-serif}
+body{display:flex;flex-direction:column;overflow:hidden}
+header{display:flex;flex-wrap:wrap;gap:6px;align-items:center;padding:8px 10px;background:var(--panel);border-bottom:1px solid var(--line)}
+header h1{font-size:16px;margin:0 8px 0 0}
+button{background:var(--panel2);color:var(--text);border:1px solid var(--line);border-radius:10px;padding:8px 12px;font:inherit;min-height:44px;cursor:pointer}
+button.on{background:var(--cyan);color:#06222e;border-color:var(--cyan)}
+button:disabled{opacity:.4}
+main{flex:1;display:flex;min-height:0}
+#tray{width:150px;background:var(--panel);border-right:1px solid var(--line);padding:8px;overflow:auto;display:flex;flex-direction:column;gap:6px}
+#tray h2,#side h2{font-size:12px;color:var(--mut);margin:6px 0 2px;text-transform:uppercase;letter-spacing:.05em}
+.tp{background:var(--panel2);border:1px solid var(--line);border-radius:10px;padding:10px;touch-action:none;cursor:grab;user-select:none}
+.tp small{display:block;color:var(--mut)}
+#stage{flex:1;position:relative;min-width:0}
+svg#bb{width:100%;height:100%;display:block;touch-action:none;background:#0e1216}
+#side{width:260px;background:var(--panel);border-left:1px solid var(--line);padding:10px;overflow:auto}
+.warn{border-left:4px solid var(--amber);background:#2a2412;padding:6px 8px;border-radius:6px;margin:4px 0}
+.ok{border-left:4px solid var(--good);background:#13261b;padding:6px 8px;border-radius:6px;margin:4px 0}
+.sw{display:inline-block;width:26px;height:26px;border-radius:50%;border:2px solid var(--line);vertical-align:middle;margin:0 2px;cursor:pointer}
+.sw.on{border-color:#fff}
+#ghost{position:fixed;pointer-events:none;z-index:9;display:none;background:var(--cyan);color:#06222e;padding:4px 8px;border-radius:8px;font-size:13px}
+@media(max-width:800px){main{flex-direction:column}#tray{width:auto;flex-direction:row;border-right:0;border-bottom:1px solid var(--line)}#tray h2{display:none}#side{width:auto;max-height:30%;border-left:0;border-top:1px solid var(--line)}}
+</style>
+</head>
+<body>
+<header>
+  <h1>Simulador de protoboard</h1>
+  <button id="bSel" class="on">Mover</button>
+  <button id="bWire">Cable</button>
+  <span id="cols"></span>
+  <button id="bRot">Girar (R)</button>
+  <button id="bDel">Borrar (Supr)</button>
+  <button id="bFit">Ajustar vista</button>
+</header>
+<main>
+  <div id="tray"><h2>Piezas</h2></div>
+  <div id="stage"><svg id="bb" xmlns="http://www.w3.org/2000/svg"></svg></div>
+  <div id="side"></div>
+</main>
+<div id="ghost"></div>
+
+<script>
+//CORE-START
+// ---------- DATOS (fácil de ampliar) ----------
+// Piezas fijas: pins con desplazamiento (dx,dy) en agujeros desde la pata 0.
+// Piezas flexibles (flex:true): dos extremos libres (resistencia, cable).
+var DATA = {
+  colors: {rojo:'#e5484d', negro:'#2b2f36', amarillo:'#f5c518', verde:'#3ddc84', azul:'#3b82f6', blanco:'#eceff4', naranja:'#f08a24'},
+  parts: {
+    res:  {name:'Resistencia', flex:true, color:'#d9b779', hint:'Dos patas libres'},
+    wire: {name:'Cable', flex:true, hint:'Une dos agujeros'},
+    led:  {name:'LED', color:'#ff5f57', pins:[{n:'+',dx:0,dy:0},{n:'−',dx:1,dy:0}], hint:'Pata larga = +'},
+    t3:   {name:'Pieza 3 patas', color:'#333a44', pins:[{n:'1',dx:0,dy:0},{n:'2',dx:1,dy:0},{n:'3',dx:2,dy:0}], hint:'Transistor, receptor…'},
+    chip: {name:'Chip 8 patas', color:'#2b2f36', pins:[0,1,2,3].map(function(i){return {n:''+(i+1),dx:i,dy:0}}).concat([3,2,1,0].map(function(i){return {n:''+(8-i),dx:i,dy:3}})), hint:'Cruza el hueco central'}
+  }
+};
+var COLS = 63, RAILN = 50;
+var ROWS_TOP = ['A','B','C','D','E'], ROWS_BOT = ['F','G','H','I','J'];
+// Posición y de cada fila (en pasos de agujero)
+var ROWY = {A:0,B:1,C:2,D:3,E:4,F:7,G:8,H:9,I:10,J:11};
+var RAILY = {tp:-3, tm:-2, bm:13, bp:14};   // arriba +/−, abajo −/+
+
+var holes = [], holeMap = {};
+(function(){
+  function add(h){ holes.push(h); holeMap[h.x+','+h.y] = h; }
+  var r, c, k;
+  for(c=1;c<=COLS;c++){
+    ROWS_TOP.forEach(function(L){ add({id:L+c,x:c+1,y:ROWY[L],strip:'cT'+c,kind:'col'}); });
+    ROWS_BOT.forEach(function(L){ add({id:L+c,x:c+1,y:ROWY[L],strip:'cB'+c,kind:'col'}); });
+  }
+  var names = {tp:'Raíl arriba +',tm:'Raíl arriba −',bm:'Raíl abajo −',bp:'Raíl abajo +'};
+  Object.keys(RAILY).forEach(function(rk){
+    for(k=0;k<RAILN;k++){
+      var half = k<RAILN/2 ? 'I' : 'D';
+      add({id:names[rk]+(half==='I'?' izq ':' der ')+(k%(RAILN/2)+1),x:2+k+Math.floor(k/5),y:RAILY[rk],strip:'r'+rk+half,kind:'rail',pol:rk[1]==='p'?'+':'−'});
+    }
+  });
+})();
+function holeAt(x,y){ return holeMap[x+','+y] || null; }
+function nearHole(x,y,maxd){
+  var best=null,bd=maxd*maxd;
+  holes.forEach(function(h){ var d=(h.x-x)*(h.x-x)+(h.y-y)*(h.y-y); if(d<=bd){bd=d;best=h;} });
+  return best;
+}
+function rotD(dx,dy,rot){ for(var i=0;i<(rot||0);i++){var t=dx;dx=-dy;dy=t;} return {x:dx,y:dy}; }
+// Posiciones del mundo de las patas de una pieza
+function pinPos(p){
+  var d = DATA.parts[p.type];
+  if(d.flex) return p.ends.map(function(e,i){return {n:i?'B':'A',x:e.x,y:e.y};});
+  return d.pins.map(function(pn){ var o=rotD(pn.dx,pn.dy,p.rot); return {n:pn.n,x:p.x+o.x,y:p.y+o.y}; });
+}
+// Ajusta una pieza fija con la pata 0 cerca de (x,y): devuelve {x,y,ok}
+function fitFixed(p,x,y){
+  var h = nearHole(x,y,0.7);
+  if(h){
+    var q = {type:p.type,rot:p.rot,x:h.x,y:h.y};
+    if(pinPos(q).every(function(s){return holeAt(s.x,s.y);})) return {x:h.x,y:h.y,ok:true};
+  }
+  return {x:x,y:y,ok:false};
+}
+function snapEnd(x,y){ var h=nearHole(x,y,0.6); return h?{x:h.x,y:h.y}:{x:x,y:y}; }
+
+// ---------- Redes (union-find) ----------
+function UF(){ this.p={}; }
+UF.prototype.find=function(a){ if(this.p[a]===undefined) this.p[a]=a; while(this.p[a]!==a){this.p[a]=this.p[this.p[a]];a=this.p[a];} return a; };
+UF.prototype.union=function(a,b){ a=this.find(a); b=this.find(b); if(a!==b) this.p[a]=b; };
+
+function analyze(state){
+  var uf = new UF(), warnings = [], used = {};
+  holes.forEach(function(h){ uf.union(h.id,h.strip); });
+  var pinHoles = [];   // {part, n, hole}
+  state.parts.forEach(function(p){
+    var d = DATA.parts[p.type], free = 0, hs = [];
+    pinPos(p).forEach(function(s){
+      var h = holeAt(s.x,s.y);
+      if(!h){ free++; return; }
+      hs.push(h);
+      pinHoles.push({part:p,n:s.n,hole:h});
+      if(used[h.id] && used[h.id]!==p) warnings.push({part:p.id,text:'Dos patas en el mismo agujero ('+h.id+'): no cabe.'});
+      used[h.id]=p;
+    });
+    if(free) warnings.push({part:p.id,text:(d.name)+' en el aire: no encaja en los agujeros. Muévela hasta que encaje.'});
+    else if(d.flex && p.type==='wire') uf.union(hs[0].id,hs[1].id);
+  });
+  var netOf = {}, members = {}, n = 0, ids = {};
+  holes.forEach(function(h){
+    var r = uf.find(h.id);
+    if(ids[r]===undefined){ ids[r]=++n; members[n]=[]; }
+    netOf[h.id]=ids[r]; members[ids[r]].push(h.id);
+  });
+  return {netOf:netOf, members:members, pinHoles:pinHoles, warnings:warnings, count:n};
+}
+//CORE-END
+
+// ---------- ESTADO ----------
+var state = {parts:[]}, nextId = 1, sel = null, tool = 'sel', wireColor = 'rojo', selNet = null;
+var P = 16;                    // píxeles por paso de agujero
+var svg = document.getElementById('bb');
+var vb = {x:-30,y:-90,w:1100,h:300};
+var drag = null, info = null;
+
+function $(id){return document.getElementById(id);}
+function partById(id){ return state.parts.filter(function(p){return p.id===id;})[0]; }
+function toWorld(e){
+  var pt = svg.createSVGPoint(); pt.x=e.clientX; pt.y=e.clientY;
+  var q = pt.matrixTransform(svg.getScreenCTM().inverse());
+  return {x:q.x/P,y:q.y/P};
+}
+function setVB(){ svg.setAttribute('viewBox',vb.x+' '+vb.y+' '+vb.w+' '+vb.h); }
+function fitView(){
+  var r = svg.getBoundingClientRect(), W=66*P, H=24*P;
+  var s = Math.max(W/r.width, H/r.height);
+  vb.w=r.width*s; vb.h=r.height*s; vb.x=-1.5*P-(vb.w-W)/2+0; vb.y=-5.5*P-(vb.h-H)/2; setVB();
+}
+
+// ---------- Tablero (capa estática) ----------
+function drawBoard(){
+  var s = '<rect x="'+(0.2*P)+'" y="'+(-4.7*P)+'" width="'+(65*P)+'" height="'+(20.4*P)+'" rx="10" fill="#e9e6da"/>';
+  s += '<rect x="'+(0.2*P)+'" y="'+(5.3*P)+'" width="'+(65*P)+'" height="'+(1.4*P)+'" fill="#cfcbbb"/>';
+  // franjas de raíl
+  [['tp','#e5484d'],['tm','#3b82f6'],['bm','#3b82f6'],['bp','#e5484d']].forEach(function(r){
+    s += '<rect x="'+(1.2*P)+'" y="'+((RAILY[r[0]]-0.55)*P)+'" width="'+(63*P)+'" height="'+(0.18*P)+'" fill="'+r[1]+'" opacity=".6"/>';
+  });
+  s += '<text x="'+(0.7*P)+'" y="'+(RAILY.tp*P+4)+'" font-size="11" fill="#c33">+</text><text x="'+(0.7*P)+'" y="'+(RAILY.tm*P+4)+'" font-size="11" fill="#27c">−</text>';
+  s += '<text x="'+(0.7*P)+'" y="'+(RAILY.bm*P+4)+'" font-size="11" fill="#27c">−</text><text x="'+(0.7*P)+'" y="'+(RAILY.bp*P+4)+'" font-size="11" fill="#c33">+</text>';
+  Object.keys(ROWY).forEach(function(L){ s += '<text x="'+(0.6*P)+'" y="'+(ROWY[L]*P+4)+'" font-size="10" fill="#555">'+L+'</text>'; });
+  for(var c=1;c<=COLS;c++) if(c===1||c%5===0) s += '<text x="'+((c+1)*P)+'" y="'+(-0.9*P)+'" font-size="9" text-anchor="middle" fill="#555">'+c+'</text>';
+  holes.forEach(function(h){ s += '<rect x="'+(h.x*P-3)+'" y="'+(h.y*P-3)+'" width="6" height="6" rx="1" fill="#2a2a2a"/>'; });
+  return s;
+}
+var boardSVG = drawBoard();
+
+// ---------- Dibujo de piezas ----------
+function partSVG(p, ghostOk){
+  var d = DATA.parts[p.type], pins = pinPos(p), air = pins.some(function(s){return !holeAt(s.x,s.y);});
+  var isSel = sel===p.id, o = '', stroke = air?'#ff5f57':(isSel?'#3cc8f5':'#000'), dash = air?' stroke-dasharray="4 3"':'';
+  var a = pins[0], b = pins[pins.length-1];
+  if(p.type==='wire'){
+    var col = DATA.colors[p.color]||'#e5484d', mx=(a.x+b.x)/2*P, my=(a.y+b.y)/2*P-Math.min(40,Math.hypot(a.x-b.x,a.y-b.y)*P*.25);
+    var path = 'M'+a.x*P+' '+a.y*P+' Q'+mx+' '+my+' '+b.x*P+' '+b.y*P;
+    o += '<path d="'+path+'" fill="none" stroke="'+(isSel?'#3cc8f5':'#000')+'" stroke-width="'+(isSel?8:6.5)+'" stroke-linecap="round" opacity="'+(air?.5:1)+'"/>';
+    o += '<path d="'+path+'" fill="none" stroke="'+col+'" stroke-width="4.5" stroke-linecap="round"'+dash+' data-part="'+p.id+'"/>';
+  } else if(p.type==='res'){
+    var ang = Math.atan2(b.y-a.y,b.x-a.x)*180/Math.PI, L = Math.hypot(b.x-a.x,b.y-a.y)*P;
+    o += '<g transform="translate('+a.x*P+' '+a.y*P+') rotate('+ang+')" data-part="'+p.id+'"><line x1="0" y1="0" x2="'+L+'" y2="0" stroke="#999" stroke-width="2"/>'+
+      '<rect x="'+(L/2-18)+'" y="-6" width="36" height="12" rx="6" fill="'+d.color+'" stroke="'+stroke+'" stroke-width="1.5"'+dash+'/></g>';
+  } else {
+    var xs = pins.map(function(s){return s.x*P;}), ys = pins.map(function(s){return s.y*P;});
+    var x0=Math.min.apply(0,xs)-7, y0=Math.min.apply(0,ys)-7, x1=Math.max.apply(0,xs)+7, y1=Math.max.apply(0,ys)+7;
+    o += '<g data-part="'+p.id+'"><rect x="'+x0+'" y="'+y0+'" width="'+(x1-x0)+'" height="'+(y1-y0)+'" rx="'+(p.type==='led'?9:4)+'" fill="'+d.color+'" fill-opacity="'+(air?.6:.92)+'" stroke="'+stroke+'" stroke-width="1.8"'+dash+'/>'+
+      '<text x="'+((x0+x1)/2)+'" y="'+((y0+y1)/2+4)+'" font-size="9" text-anchor="middle" fill="#fff" pointer-events="none">'+(p.type==='chip'?'CHIP':d.name)+'</text></g>';
+    pins.forEach(function(s){ o += '<text x="'+s.x*P+'" y="'+(s.y*P-9)+'" font-size="8" text-anchor="middle" fill="#fff" pointer-events="none">'+s.n+'</text>'; });
+  }
+  pins.forEach(function(s,i){
+    var on = holeAt(s.x,s.y);
+    o += '<circle cx="'+s.x*P+'" cy="'+s.y*P+'" r="4" fill="'+(on?'#c0c0c0':'#ff5f57')+'" stroke="#000" stroke-width="1"'+(d.flex?' data-end="'+p.id+':'+i+'" style="cursor:crosshair"':'')+' />';
+  });
+  if(p.type==='led'){ var q=pins[0]; o += '<text x="'+q.x*P+'" y="'+(q.y*P+16)+'" font-size="9" text-anchor="middle" fill="#fff" pointer-events="none">+ larga</text>'; }
+  return o;
+}
+
+// ---------- Render ----------
+function render(){
+  info = analyze(state);
+  var o = boardSVG;
+  if(selNet && info.members[selNet]) info.members[selNet].forEach(function(id){
+    var h = holeMap[Object.keys(holeMap).filter(function(k){return holeMap[k].id===id;})[0]];
+    o += '<circle cx="'+h.x*P+'" cy="'+h.y*P+'" r="6" fill="none" stroke="#3cc8f5" stroke-width="2"/>';
+  });
+  state.parts.forEach(function(p){ o += partSVG(p); });
+  if(drag && drag.wire) o += '<line x1="'+drag.wire.a.x*P+'" y1="'+drag.wire.a.y*P+'" x2="'+drag.wire.b.x*P+'" y2="'+drag.wire.b.y*P+'" stroke="'+DATA.colors[wireColor]+'" stroke-width="4" stroke-linecap="round"/>';
+  svg.innerHTML = o;
+  renderSide();
+  $('bRot').disabled = !(sel && !DATA.parts[partById(sel).type].flex);
+  $('bDel').disabled = !sel;
+}
+function renderSide(){
+  var s = '<h2>Avisos</h2>';
+  var w = info.warnings;
+  s += w.length ? w.map(function(x){return '<div class="warn">'+x.text+'</div>';}).join('') : '<div class="ok">Todas las piezas encajan.</div>';
+  var multi = 0; Object.keys(info.members).forEach(function(k){ if(info.members[k].length>1) multi++; });
+  s += '<h2>Redes eléctricas</h2><div>Redes con varios agujeros unidos: <b>'+multi+'</b></div>';
+  if(selNet && info.members[selNet]){
+    var m = info.members[selNet];
+    var pins = info.pinHoles.filter(function(q){return info.netOf[q.hole.id]===selNet;}).map(function(q){return DATA.parts[q.part.type].name+' '+q.n;});
+    s += '<div class="ok">Red seleccionada: <b>'+m.length+'</b> agujeros'+(pins.length?'<br>Patas: '+pins.join(', '):'')+'<br><small>'+m.slice(0,12).join(', ')+(m.length>12?'…':'')+'</small></div>';
+  } else s += '<div style="color:var(--mut)">Toca un agujero para ver su red.</div>';
+  s += '<h2>Ayuda</h2><div style="color:var(--mut)">Arrastra piezas de la izquierda a los agujeros. En modo «Cable» arrastra de un agujero a otro. Los extremos de cables y resistencias se pueden mover. Una pieza que no encaja queda roja y en el aire.</div>';
+  $('side').innerHTML = s;
+}
+
+// ---------- Bandeja y colores ----------
+(function(){
+  var t = $('tray');
+  Object.keys(DATA.parts).forEach(function(k){
+    var d = DATA.parts[k], e = document.createElement('div');
+    e.className='tp'; e.dataset.type=k; e.innerHTML=d.name+'<small>'+d.hint+'</small>'; t.appendChild(e);
+  });
+  var c = $('cols');
+  Object.keys(DATA.colors).forEach(function(k){
+    var e = document.createElement('span'); e.className='sw'+(k===wireColor?' on':''); e.style.background=DATA.colors[k]; e.title=k;
+    e.onclick=function(){ wireColor=k; [].forEach.call(c.children,function(x){x.classList.remove('on');}); e.classList.add('on');
+      var p = sel && partById(sel); if(p && p.type==='wire'){ p.color=k; render(); } };
+    c.appendChild(e);
+  });
+})();
+
+// ---------- Interacción ----------
+function newPart(type,x,y){
+  var d = DATA.parts[type], p = {id:nextId++,type:type};
+  if(d.flex){
+    var a = snapEnd(x,y), b = snapEnd(x+4,y);
+    p.ends=[a,b]; if(type==='wire') p.color=wireColor;
+  } else { p.rot=0; var f=fitFixed(p,x,y); p.x=f.x; p.y=f.y; }
+  return p;
+}
+function setTool(t){ tool=t; $('bSel').classList.toggle('on',t==='sel'); $('bWire').classList.toggle('on',t==='wire'); }
+$('bSel').onclick=function(){setTool('sel');}; $('bWire').onclick=function(){setTool('wire');};
+function rotateSel(){
+  var p = sel && partById(sel); if(!p || DATA.parts[p.type].flex) return;
+  p.rot=(p.rot+1)%4; render();
+}
+function deleteSel(){
+  if(!sel) return; state.parts=state.parts.filter(function(p){return p.id!==sel;}); sel=null; render();
+}
+$('bRot').onclick=rotateSel; $('bDel').onclick=deleteSel; $('bFit').onclick=function(){fitView();};
+document.addEventListener('keydown',function(e){
+  if(e.key==='r'||e.key==='R') rotateSel();
+  else if(e.key==='Delete'||e.key==='Backspace') deleteSel();
+});
+
+// Arrastrar desde la bandeja
+$('tray').addEventListener('pointerdown',function(e){
+  var t = e.target.closest('.tp'); if(!t) return;
+  e.preventDefault();
+  drag = {kind:'new',type:t.dataset.type};
+  var g=$('ghost'); g.textContent=DATA.parts[drag.type].name; g.style.display='block'; g.style.left=e.clientX+8+'px'; g.style.top=e.clientY+8+'px';
+});
+svg.addEventListener('pointerdown',function(e){
+  var w = toWorld(e), t = e.target;
+  if(tool==='wire'){
+    var h = nearHole(w.x,w.y,0.7);
+    if(h){ drag={kind:'wire',wire:{a:{x:h.x,y:h.y},b:{x:h.x,y:h.y}}}; svg.setPointerCapture(e.pointerId); render(); return; }
+  }
+  var en = t.getAttribute && t.getAttribute('data-end');
+  if(en){ var q=en.split(':'); sel=+q[0]; drag={kind:'end',id:+q[0],i:+q[1]}; svg.setPointerCapture(e.pointerId); render(); return; }
+  var pe = t.closest && t.closest('[data-part]');
+  if(pe){
+    sel=+pe.getAttribute('data-part'); var p=partById(sel), pp=pinPos(p)[0];
+    drag={kind:'part',id:sel,gx:w.x-pp.x,gy:w.y-pp.y,moved:false,flexD:DATA.parts[p.type].flex?pinPos(p).map(function(s){return {x:s.x-w.x,y:s.y-w.y};}):null};
+    svg.setPointerCapture(e.pointerId); render(); return;
+  }
+  var h2 = nearHole(w.x,w.y,0.6);
+  if(h2){ selNet = info.netOf[h2.id]; sel=null; render(); return; }
+  sel=null; selNet=null; drag={kind:'pan',sx:e.clientX,sy:e.clientY,vx:vb.x,vy:vb.y}; svg.setPointerCapture(e.pointerId); render();
+});
+window.addEventListener('pointermove',function(e){
+  if(!drag) return;
+  if(drag.kind==='new'){ var g=$('ghost'); g.style.left=e.clientX+8+'px'; g.style.top=e.clientY+8+'px'; return; }
+  if(drag.kind==='pan'){ var r=svg.getBoundingClientRect(), k=vb.w/r.width; vb.x=drag.vx-(e.clientX-drag.sx)*k; vb.y=drag.vy-(e.clientY-drag.sy)*k; setVB(); return; }
+  var w = toWorld(e);
+  if(drag.kind==='wire'){ var h=nearHole(w.x,w.y,0.7); drag.wire.b = h?{x:h.x,y:h.y}:w; render(); return; }
+  var p = partById(drag.id); if(!p) return;
+  if(drag.kind==='end'){ p.ends[drag.i]=snapEnd(w.x,w.y); render(); return; }
+  if(drag.kind==='part'){
+    drag.moved=true;
+    if(drag.flexD){ p.ends=drag.flexD.map(function(o){ return snapEnd(w.x+o.x,w.y+o.y); }); }
+    else { var f=fitFixed(p,w.x-drag.gx,w.y-drag.gy); p.x=f.x; p.y=f.y; }
+    render();
+  }
+});
+window.addEventListener('pointerup',function(e){
+  if(!drag) return;
+  var d = drag; drag=null;
+  if(d.kind==='new'){
+    $('ghost').style.display='none';
+    var r = svg.getBoundingClientRect();
+    if(e.clientX>=r.left&&e.clientX<=r.right&&e.clientY>=r.top&&e.clientY<=r.bottom){
+      var w=toWorld(e), p=newPart(d.type,w.x,w.y); state.parts.push(p); sel=p.id;
+    }
+  } else if(d.kind==='wire'){
+    var a=d.wire.a, b=d.wire.b;
+    if(a.x!==b.x||a.y!==b.y){ var p2={id:nextId++,type:'wire',color:wireColor,ends:[a,b]}; state.parts.push(p2); sel=p2.id; }
+  }
+  render();
+});
+svg.addEventListener('wheel',function(e){
+  e.preventDefault();
+  var k = e.deltaY>0?1.15:1/1.15, r=svg.getBoundingClientRect();
+  var mx = vb.x+(e.clientX-r.left)/r.width*vb.w, my = vb.y+(e.clientY-r.top)/r.height*vb.h;
+  vb.x=mx-(mx-vb.x)*k; vb.y=my-(my-vb.y)*k; vb.w*=k; vb.h*=k; setVB();
+},{passive:false});
+window.addEventListener('resize',fitView);
+fitView(); render();
+</script>
+</body>
+</html>
