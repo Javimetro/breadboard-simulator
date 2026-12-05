@@ -43,5 +43,7 @@ probar el "prototipo 0" (mando IR con HUZZAH32) antes de montarlo. No usa `src/`
   `scripts/sim-shots.Dockerfile`) prueba a 390x844 y 1440x900: veredicto del prototipo 0, arrastre real con
   ratón y con dedo, cables, multímetro, zoom con pinza, guardar/cargar, botones de 40 px y cero errores de
   consola. Los valores del prototipo 0 están comprobados a mano (LED 50,7 mA; Ib 2,5 mA; Vf 1,35 V).
+- **Historial**: `HIST` guarda instantáneas JSON de `S.parts`; `recompute()` apila una (salvo con
+  `HIST.lock`, que usa `applyHist`). Botones ↶ ↷ flotantes sobre la placa, Ctrl+Z / Ctrl+Y.
 - **Publicar**: `scripts/deploy-simulador.sh` → https://javimetro.github.io/simulador/
 - Todo el texto de la interfaz va en español sencillo, con los avisos explicando la causa.

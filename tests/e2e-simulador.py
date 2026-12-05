@@ -74,6 +74,9 @@ def run(pw, name, width, height, touch):
         const p=s.parts.find(q=>q.type==='ledir');return R.res[p.id].cur;}""")
     check("corriente del LED ~50,7 mA", abs(led - 0.0507) < 0.001, led)
     check("sin roturas", page.evaluate("()=>Object.keys(SIMUI.U.sim.broken).length") == 0)
+    check("al abrir la página no hay nada que deshacer ni rehacer",
+          page.evaluate("()=>[document.getElementById('bUndo').disabled,"
+                        "document.getElementById('bRedo').disabled]") == [True, True])
 
     # --- 1b. la protoboard entera se ve dentro del lienzo ---
     def visible(hid):
@@ -217,6 +220,64 @@ def run(pw, name, width, height, touch):
         page.click("#bDel")
         page.wait_for_timeout(100)
         page.evaluate("()=>{SIMUI.U.sel=SIMUI.S.parts[0].id;SIMUI.recompute();}")
+
+    # --- 4e. deshacer, rehacer y vaciar ---
+    page.click("#bProto")
+    page.wait_for_timeout(200)
+    page.evaluate("()=>SIMUI.addPart('res',30,4)")
+    page.wait_for_timeout(120)
+    n16 = page.evaluate("()=>SIMUI.S.parts.length")
+    check("se añade la pieza antes de deshacer", n16 == 16, n16)
+    check("ahora el botón de deshacer está activo",
+          page.evaluate("()=>document.getElementById('bUndo').disabled") is False)
+    page.click("#bUndo")
+    page.wait_for_timeout(150)
+    check("deshacer quita la pieza añadida",
+          page.evaluate("()=>SIMUI.S.parts.length") == 15,
+          page.evaluate("()=>SIMUI.S.parts.length"))
+    page.click("#bRedo")
+    page.wait_for_timeout(150)
+    check("rehacer la vuelve a poner",
+          page.evaluate("()=>SIMUI.S.parts.length") == 16)
+    # deshacer un movimiento y un borrado
+    page.evaluate("()=>{SIMUI.U.sel=SIMUI.S.parts[15].id;SIMUI.recompute();}")
+    page.click("#bDel")
+    page.wait_for_timeout(150)
+    check("borrar y deshacer recupera la pieza",
+          page.evaluate("()=>SIMUI.S.parts.length") == 15)
+    page.click("#bUndo")
+    page.wait_for_timeout(150)
+    check("y vuelve a estar", page.evaluate("()=>SIMUI.S.parts.length") == 16)
+    # vaciar y deshacer
+    page.click("#bClear")
+    page.wait_for_timeout(150)
+    check("Vaciar placa borra todo", page.evaluate("()=>SIMUI.S.parts.length") == 0)
+    page.click("#bUndo")
+    page.wait_for_timeout(200)
+    check("deshacer recupera todo el circuito",
+          page.evaluate("()=>SIMUI.S.parts.length") == 16,
+          page.evaluate("()=>SIMUI.S.parts.length"))
+    check("y el circuito sigue funcionando",
+          page.evaluate("()=>SIMUI.U.sim.verdict.lv") in ("good", "warn"),
+          page.evaluate("()=>SIMUI.U.sim.verdict.title"))
+    # atajo de teclado
+    if not touch:
+        n_before = page.evaluate("()=>SIMUI.S.parts.length")
+        page.keyboard.press("Control+z")
+        page.wait_for_timeout(150)
+        n_undo = page.evaluate("()=>SIMUI.S.parts.length")
+        check("Ctrl+Z deshace", n_undo != n_before, (n_before, n_undo))
+        page.keyboard.press("Control+y")
+        page.wait_for_timeout(150)
+        check("Ctrl+Y rehace", page.evaluate("()=>SIMUI.S.parts.length") == n_before)
+    check("los botones de deshacer no tapan la placa",
+          page.evaluate("""()=>{const u=document.getElementById('undo').getBoundingClientRect();
+              const s=document.getElementById('stage').getBoundingClientRect();
+              return u.right<=s.right+1 && u.top>=s.top-1 && u.height>=44;}"""))
+    page.click("#bClear")
+    page.wait_for_timeout(120)
+    page.evaluate("()=>SIMUI.addPart('res',20,4)")
+    page.wait_for_timeout(120)
 
     # --- 5. cambiar el valor de la resistencia desde el panel ---
     page.click('[data-act="ohms"][data-v="1000"]')
