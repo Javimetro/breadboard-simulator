@@ -154,6 +154,70 @@ def run(pw, name, width, height, touch):
         page.evaluate("()=>{SIMUI.U.sel=SIMUI.S.parts[0].id;SIMUI.recompute();}")
         page.wait_for_timeout(100)
 
+    # --- 4c. no se pueden apilar piezas ---
+    page.click("#bClear")
+    page.wait_for_timeout(120)
+    page.evaluate("()=>{SIMUI.addPart('npn',20,9);}")
+    page.wait_for_timeout(100)
+    first = page.evaluate("()=>SIMCORE.pinPos(SIMUI.S.parts[0]).map(s=>s.x+','+s.y).join(' ')")
+    page.evaluate("()=>{SIMUI.addPart('npn',20,9);}")   # justo encima del anterior
+    page.wait_for_timeout(100)
+    pos = page.evaluate("""()=>SIMUI.S.parts.map(p=>SIMCORE.pinPos(p).map(s=>s.x+','+s.y).join(' '))""")
+    check("la segunda pieza no se pone encima de la primera",
+          len(pos) == 2 and pos[0] != pos[1] and not (set(pos[0].split()) & set(pos[1].split())), pos)
+    # arrastrar una encima de la otra tampoco la deja
+    p1 = page.evaluate("()=>SIMCORE.pinPos(SIMUI.S.parts[1])[0]")
+    tgt = page.evaluate("()=>SIMCORE.pinPos(SIMUI.S.parts[0])[0]")
+    s1, s2 = xy(page, p1["x"], p1["y"]), xy(page, tgt["x"], tgt["y"])
+    if touch:
+        touch_drag(page, s1["x"], s1["y"], s2["x"], s2["y"])
+    else:
+        page.mouse.move(s1["x"], s1["y"]); page.mouse.down()
+        page.mouse.move(s2["x"], s2["y"], steps=10); page.mouse.up()
+    page.wait_for_timeout(150)
+    hs = page.evaluate("""()=>SIMUI.S.parts.map(p=>SIMCORE.pinPos(p).filter(s=>
+        SIMCORE.holes.some(h=>h.x===s.x&&h.y===s.y)).map(s=>s.x+','+s.y))""")
+    check("al arrastrar encima, las patas no comparten agujero",
+          not (set(hs[0]) & set(hs[1])), hs)
+    check("y no aparece el aviso de dos patas en el mismo agujero",
+          not any("mismo agujero" in i["text"] for i in page.evaluate("()=>SIMUI.U.sim.issues")),
+          page.evaluate("()=>SIMUI.U.sim.issues.map(i=>i.text)"))
+    # tampoco se pisan los cuerpos (dos placas una encima de otra)
+    page.click("#bClear")
+    page.wait_for_timeout(120)
+    page.evaluate("()=>{SIMUI.addPart('huzzah32',3,1);SIMUI.addPart('huzzah32',3,1);}")
+    page.wait_for_timeout(150)
+    ov = page.evaluate("""()=>{const b=SIMUI.S.parts.map(p=>SIMUI.bodyRect(p));
+        return b.length===2 && b[0].x0<b[1].x1 && b[1].x0<b[0].x1 && b[0].y0<b[1].y1 && b[1].y0<b[0].y1;}""")
+    check("dos placas no se pisan el cuerpo", ov is False,
+          page.evaluate("()=>SIMUI.S.parts.map(p=>p.x+','+p.y)"))
+    page.click("#bClear")
+    page.wait_for_timeout(120)
+    page.evaluate("()=>SIMUI.addPart('res',20,4)")
+    page.wait_for_timeout(100)
+
+    # --- 4d. deslizar la barra de piezas de lado no añade nada (móvil) ---
+    if touch:
+        n0 = page.evaluate("()=>SIMUI.S.parts.length")
+        tb3 = page.locator('.tp[data-type="ledir"]').bounding_box()
+        touch_drag(page, tb3["x"] + tb3["width"] / 2, tb3["y"] + tb3["height"] / 2,
+                   tb3["x"] + tb3["width"] / 2 - 160, tb3["y"] + tb3["height"] / 2 + 4,
+                   sel='.tp[data-type="ledir"]')
+        page.wait_for_timeout(150)
+        check("deslizar la barra de lado no añade ninguna pieza",
+              page.evaluate("()=>SIMUI.S.parts.length") == n0,
+              page.evaluate("()=>SIMUI.S.parts.length"))
+        check("y no deja un fantasma colgado",
+              page.evaluate("()=>getComputedStyle(document.getElementById('ghost')).display") == "none")
+        # un toque simple sí la añade
+        page.touchscreen.tap(tb3["x"] + tb3["width"] / 2, tb3["y"] + tb3["height"] / 2)
+        page.wait_for_timeout(150)
+        check("un toque simple sí añade la pieza",
+              page.evaluate("()=>SIMUI.S.parts.length") == n0 + 1)
+        page.click("#bDel")
+        page.wait_for_timeout(100)
+        page.evaluate("()=>{SIMUI.U.sel=SIMUI.S.parts[0].id;SIMUI.recompute();}")
+
     # --- 5. cambiar el valor de la resistencia desde el panel ---
     page.click('[data-act="ohms"][data-v="1000"]')
     page.wait_for_timeout(100)
